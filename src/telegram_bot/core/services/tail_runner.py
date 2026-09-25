@@ -319,8 +319,30 @@ class TailRunner:
                     if stripped:
                         lines.append(stripped)
         except FileNotFoundError:
-            pass
+            self._follow_moved_transcript()
         return lines
+
+    def _follow_moved_transcript(self) -> None:
+        """Re-point the tail when the transcript left its path mid-tail.
+
+        EnterWorktree / ExitWorktree move the transcript into the new cwd's
+        project dir while this tail is running. ``transcript_path`` only helps
+        tails started after the move; a running one kept reading the vanished
+        path and went silent until TAIL_TIMEOUT. The content moves with the
+        file, so the saved offset stays valid.
+        """
+        projects = self._output_path.parent.parent
+        moved = list(projects.glob(f"*/{self._output_path.name}"))
+        if not moved:
+            return
+        new_path = max(moved, key=lambda p: p.stat().st_mtime)
+        logger.info(
+            "TUI_IO: transcript moved session=%s %s -> %s",
+            self._session_name(),
+            self._output_path,
+            new_path,
+        )
+        self._output_path = new_path
 
     def _enqueue(self, event: StreamEvent) -> None:
         """Hand the event to the sender. Never blocks the tail."""
