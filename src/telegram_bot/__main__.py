@@ -21,7 +21,7 @@ from telegram_bot.core.handlers.forward import router as forward_router
 from telegram_bot.core.handlers.mode import router as mode_router
 from telegram_bot.core.handlers.photo import cleanup_old_tmp_files, ensure_tmp_dir
 from telegram_bot.core.handlers.photo import router as photo_router
-from telegram_bot.core.handlers.streaming import send_streaming_response
+from telegram_bot.core.handlers.streaming import make_recovery_on_event, send_streaming_response
 from telegram_bot.core.handlers.tail import router as tail_router
 from telegram_bot.core.handlers.text import router as text_router
 from telegram_bot.core.handlers.voice import router as voice_router
@@ -189,6 +189,8 @@ async def _start() -> None:
         cleanup_task.cancel()
         await forward_batcher.shutdown()
         await message_queue.shutdown()
+        await tmux_manager.stop_transcript_watchdog()
+        await tmux_manager.stop_modal_watchdog()
         await session_manager.shutdown()
         session_manager.save_mapping()
         tmux_manager._save_state()
@@ -204,6 +206,14 @@ async def _start() -> None:
 
     loop.add_signal_handler(signal.SIGTERM, _stop)
     loop.add_signal_handler(signal.SIGINT, _stop)
+
+    # Без этих трёх вызовов после перезапуска вывод сессий не доходит до чата,
+    # интерактивные запросы приходят только в ответ на новое сообщение.
+    await tmux_manager.resume_tails(
+        make_recovery_on_event(bot, session_manager, tmux_manager, topic_config)
+    )
+    tmux_manager.start_modal_watchdog()
+    tmux_manager.start_transcript_watchdog()
 
     logger.info("Starting bot, allowed users: %d", len(settings.allowed_user_ids))
     await dp.start_polling(bot, handle_signals=False)

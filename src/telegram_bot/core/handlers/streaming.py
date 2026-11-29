@@ -6,10 +6,11 @@ import asyncio
 import contextlib
 import html
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
+from aiogram import Bot
 from aiogram.enums import ChatType, ParseMode
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message
@@ -41,6 +42,7 @@ __all__ = [
     "build_reply_context",
     "ensure_exec_mode_ready",
     "inject_reply_context",
+    "make_recovery_on_event",
     "markdown_to_html",
     "resolve_reply_target",
     "sanitize_html",
@@ -549,6 +551,88 @@ async def _send_final_response(ctx: _StreamCtx, final_text: str) -> None:
             ctx.session_manager.record_message(msg_id, current_sid, ctx.channel_key)
 
 
+class _ChannelTarget:
+    """Стоит на месте Message, когда входящего сообщения нет: пишет прямо в топик."""
+
+    def __init__(self, bot: Bot, channel_key: ChannelKey) -> None:
+        self._bot = bot
+        self._chat_id, self._thread_id = channel_key
+
+    async def answer(self, text: str, **kwargs: Any) -> Message:
+        return await self._bot.send_message(
+            self._chat_id, text, message_thread_id=self._thread_id, **kwargs
+        )
+
+
+def make_recovery_on_event(
+    bot: Bot,
+    session_manager: SessionManager,
+    tmux_manager: TmuxManager,
+    topic_config: TopicConfig,
+) -> Callable[[ChannelKey], Callable[[StreamEvent], Awaitable[None]]]:
+    """on_event для tail-ов без сообщения пользователя: после перезапуска и от сторожа.
+
+    Режим топика читается на каждом событии. Статусы режима live копятся
+    в общем LiveStatusBuffer; после нового сообщения пользователя берётся буфер этого
+    сообщения.
+    """
+
+    def factory(channel_key: ChannelKey) -> Callable[[StreamEvent], Awaitable[None]]:
+        ctx = _StreamCtx(
+            message=cast("Message", _ChannelTarget(bot, channel_key)),
+            channel_key=channel_key,
+            session_manager=session_manager,
+            tmux_manager=tmux_manager,
+            stream_mode="verbose",
+            used_tmux=True,
+            live_buffer=None,
+            sent_message_ids=[],
+        )
+
+        async def append_live(content: str) -> None:
+            buf = tmux_manager.get_buffer(channel_key)
+            if not isinstance(buf, LiveStatusBuffer):
+                header = t("ui.thinking")
+
+                def send_header() -> Awaitable[Message]:
+                    return ctx.message.answer(header, disable_notification=True)
+
+                outcome = await send_html_with_fallback(
+                    send_html=send_header,
+                    send_plain=send_header,
+                    label=f"recovery_buffer {channel_key}",
+                )
+                if outcome.message_id is None:
+                    return
+                buf = LiveStatusBuffer(
+                    bot=bot,
+                    chat_id=channel_key[0],
+                    thread_id=channel_key[1],
+                    initial_message_id=outcome.message_id,
+                    header_text=header,
+                )
+                await tmux_manager.set_buffer(channel_key, buf)
+            await buf.append(html.escape(content))
+
+        async def on_event(event: StreamEvent) -> None:
+            if ctx.send_failed or not event.content.strip():
+                return
+            if event.type == "text":
+                await _handle_text_event(ctx, event)
+            elif event.type == "result_message":
+                await _handle_result_message_event(ctx, event)
+            elif event.type == "status":
+                mode = _resolve_stream_mode(topic_config, channel_key)
+                if mode == "verbose":
+                    await _send_status_silent(ctx, event.content)
+                elif mode == "live":
+                    await append_live(event.content)
+
+        return on_event
+
+    return factory
+
+
 async def send_streaming_response(
     message: Message,
     session_manager: SessionManager,
@@ -571,6 +655,9 @@ async def send_streaming_response(
                 for status when no buffer is available.
     All message IDs are still recorded for reply-to-resume.
     """
+    # Очередь сообщений config не передаёт: берём тот, что подключён к tmux_manager.
+    if topic_config is None and tmux_manager is not None:
+        topic_config = cast("TopicConfig | None", tmux_manager.get_topic_config())
     stream_mode = _resolve_stream_mode(topic_config, channel_key)
     # User-content preview — DEBUG only to keep INFO journalctl clean of PII.
     logger.debug(
