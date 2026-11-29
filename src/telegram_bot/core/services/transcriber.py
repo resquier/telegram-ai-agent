@@ -6,7 +6,9 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import shlex
+import signal
 import tempfile
 from pathlib import Path
 
@@ -28,6 +30,9 @@ class TranscriptionError(Exception):
 class Transcriber:
     def __init__(self, settings: Settings) -> None:
         self._local_cmd = shlex.split(settings.local_transcribe_cmd)
+        # ponytail: один локальный запуск за раз — модель тяжёлая, параллельные копии
+        # на одном GPU/CPU только мешают друг другу. Семафор на N, если понадобится.
+        self._local_lock = asyncio.Lock()
         self._enabled = bool(settings.deepgram_api_key)
         self._client = (
             AsyncDeepgramClient(api_key=settings.deepgram_api_key) if self._enabled else None
@@ -83,13 +88,15 @@ class Transcriber:
                 args.append(wav)
             ffmpeg = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", ogg]
             ffmpeg += ["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav]
-            try:
-                async with asyncio.timeout(_LOCAL_TIMEOUT_SEC):
-                    await _run(ffmpeg)
-                    stdout = await _run(args)
-            except TimeoutError:
-                logger.warning("Local transcription timed out after %ds", _LOCAL_TIMEOUT_SEC)
-                raise TranscriptionError("Local transcription timed out") from None
+            # Таймаут считается после очереди, иначе ожидание соседа съест время.
+            async with self._local_lock:
+                try:
+                    async with asyncio.timeout(_LOCAL_TIMEOUT_SEC):
+                        await _run(ffmpeg)
+                        stdout = await _run(args)
+                except TimeoutError:
+                    logger.warning("Local transcription timed out after %ds", _LOCAL_TIMEOUT_SEC)
+                    raise TranscriptionError("Local transcription timed out") from None
         transcript = _stdout_text(stdout.decode(errors="replace").strip())
         logger.info("Local transcription done, length=%d chars", len(transcript))
         return transcript
@@ -101,19 +108,23 @@ def _stdout_text(out: str) -> str:
         data = json.loads(out)
     except ValueError:
         return out
-    if isinstance(data, dict) and isinstance(data.get("text"), str):
-        return str(data["text"]).strip()
+    if isinstance(data, dict):
+        # Нет текста (тишина, {"text": null}) — пусто, не сырой JSON в промпт.
+        return str(data.get("text") or "").strip()
     return out
 
 
 async def _run(args: list[str]) -> bytes:
-    """Запускает процесс и возвращает stdout; при отмене (таймаут) убивает процесс."""
+    """Запускает процесс и возвращает stdout; при отмене (таймаут) убивает всю группу процесса."""
     try:
         proc = await asyncio.create_subprocess_exec(
             *args,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            # Своя группа процессов: при таймауте убиваем и внуков обёртки (sh -c, скрипт),
+            # иначе они держат пайпы и proc.wait() ждёт их до конца.
+            start_new_session=True,
         )
     except OSError as exc:
         logger.warning("Cannot start %s: %s", args[0], exc)
@@ -122,7 +133,7 @@ async def _run(args: list[str]) -> bytes:
         stdout, stderr = await proc.communicate()
     except BaseException:
         with contextlib.suppress(ProcessLookupError):
-            proc.kill()
+            os.killpg(proc.pid, signal.SIGKILL)
         await proc.wait()
         raise
     if proc.returncode != 0:

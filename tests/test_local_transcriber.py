@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import shlex
 import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -77,3 +79,31 @@ async def test_local_cmd_timeout_raises(monkeypatch: pytest.MonkeyPatch) -> None
     with pytest.raises(TranscriptionError, match="timed out"):
         await _transcriber(cmd).transcribe(_ogg_clip())
     assert time.monotonic() - started < 5
+
+
+async def test_local_cmd_timeout_kills_wrapper_children(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Обёртка: sh не делает exec, sleep — внук, который держит пайпы.
+    monkeypatch.setattr(transcriber, "_LOCAL_TIMEOUT_SEC", 1)
+    started = time.monotonic()
+    with pytest.raises(TranscriptionError, match="timed out"):
+        await _transcriber("sh -c 'sleep 31.7; echo late' {wav}").transcribe(_ogg_clip())
+    assert time.monotonic() - started < 5
+    alive = subprocess.run(["pgrep", "-f", "sleep 31.7"], capture_output=True, text=True)
+    assert alive.stdout == ""
+
+
+async def test_local_cmd_runs_one_at_a_time(tmp_path: Path) -> None:
+    # Второй запуск при живом первом падает: lock-файл уже существует.
+    lock = tmp_path / "busy"
+    code = (
+        "import os, sys, time; p = sys.argv[1]; fd = os.open(p, os.O_CREAT | os.O_EXCL); "
+        "time.sleep(0.3); os.close(fd); os.remove(p); print('done')"
+    )
+    stt = _transcriber(f"{_py(code)} {shlex.quote(str(lock))}")
+    clip = _ogg_clip()
+    assert await asyncio.gather(stt.transcribe(clip), stt.transcribe(clip)) == ["done", "done"]
+
+
+async def test_local_cmd_json_without_text_is_empty() -> None:
+    code = "import json; print(json.dumps({'model': 'm', 'text': None}))"
+    assert await _transcriber(_py(code) + " {wav}").transcribe(_ogg_clip()) == ""
