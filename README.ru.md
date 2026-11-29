@@ -64,7 +64,8 @@ Forum topics изолированы по Telegram `chat_id` и `thread_id`. У �
 - Claude Code CLI и/или Codex CLI, установленные под тем же Linux-user, который
   запускает бота
 - `tmux` для постоянных dev-сессий
-- опционально: Deepgram API key для voice transcription
+- опционально: Deepgram API key или локальная CLI-программа распознавания речи
+  плюс `ffmpeg` для voice transcription
 
 Бот может работать, если установлен только один agent CLI. По умолчанию он
 предпочитает Claude Code, но если Claude Code нет, а Codex установлен, топик
@@ -155,6 +156,8 @@ CC_INACTIVITY_KILL_SEC=1800
 - `BOT_LANG`: `en` или `ru`. После смены языка перезапустите бота.
 - `DEFAULT_CWD`: рабочая папка по умолчанию для ненастроенных топиков.
 - `DEEPGRAM_API_KEY`: оставьте пустым, если не нужны voice messages.
+- `LOCAL_TRANSCRIBE_CMD`: необязательная локальная команда распознавания речи
+  (Handy, whisper.cpp) вместо Deepgram; нужен `ffmpeg`. Примеры в `.env.example`.
 
 Запустите в foreground:
 

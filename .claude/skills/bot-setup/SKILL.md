@@ -39,7 +39,8 @@ Verify these before running the bot:
   configured topic engine is missing and the other engine is installed, it
   switches the topic to the available engine.
 - `tmux` if the user wants persistent TUI sessions.
-- Optional: Deepgram API key for voice transcription.
+- Optional: Deepgram API key, or a local speech-to-text CLI plus `ffmpeg`, for
+  voice transcription.
 
 Useful checks:
 
@@ -80,6 +81,13 @@ restart the bot after changing it.
 For voice transcription, create a Deepgram account, generate an API key, set it
 as `DEEPGRAM_API_KEY` in `.env`, and restart the bot. Leave it empty to disable
 voice messages.
+
+To keep audio on the machine, set `LOCAL_TRANSCRIBE_CMD` instead, e.g.
+`/Applications/Handy.app/Contents/MacOS/handy --transcribe-file {wav} --json` or a
+`whisper-cli ... -nt -np -f {wav}` command. The bot converts the voice to a
+16 kHz mono WAV with `ffmpeg` and uses the command's stdout as the transcript
+(the `text` field when stdout is a JSON object).
+When set, `DEEPGRAM_API_KEY` is ignored.
 
 ## Foreground Run
 
@@ -291,7 +299,9 @@ Runtime checks:
   bot. If both are installed, topics prefer Claude Code unless configured
   otherwise.
 - Voice messages do not transcribe: create a Deepgram API key, set
-  `DEEPGRAM_API_KEY` in `.env`, and restart.
+  `DEEPGRAM_API_KEY` in `.env`, and restart. With `LOCAL_TRANSCRIBE_CMD`, check
+  that `ffmpeg` and the command are in the service PATH; the bot log has the
+  command's stderr.
 - `/mode`, `/engine`, `/stream`, `/resume` do nothing in private chat: these are
   forum-topic settings.
 - `/resume` unavailable: switch the topic to tmux mode and start a session.

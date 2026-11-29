@@ -1,9 +1,14 @@
-"""Deepgram async wrapper for voice message transcription."""
+"""Распознавание голосовых: Deepgram или локальная команда (Handy, whisper.cpp)."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import logging
+import shlex
+import tempfile
+from pathlib import Path
 
 from deepgram import AsyncDeepgramClient
 
@@ -12,6 +17,8 @@ from telegram_bot.core.config import Settings
 logger = logging.getLogger(__name__)
 
 _TRANSCRIPTION_TIMEOUT_SEC = 30
+# ffmpeg и локальная модель вместе: длинное голосовое на CPU идёт дольше облака.
+_LOCAL_TIMEOUT_SEC = 120
 
 
 class TranscriptionError(Exception):
@@ -20,17 +27,23 @@ class TranscriptionError(Exception):
 
 class Transcriber:
     def __init__(self, settings: Settings) -> None:
+        self._local_cmd = shlex.split(settings.local_transcribe_cmd)
         self._enabled = bool(settings.deepgram_api_key)
         self._client = (
             AsyncDeepgramClient(api_key=settings.deepgram_api_key) if self._enabled else None
         )
+        if self._local_cmd:
+            logger.info("Voice transcription: local command %s", self._local_cmd[0])
 
     async def transcribe(self, audio_data: bytes) -> str:
-        """Transcribe audio bytes via Deepgram Nova-3.
+        """Transcribe audio bytes via the local command or Deepgram Nova-3.
 
         Returns transcript text (may be empty for non-speech audio).
-        Raises TranscriptionError on API or network failures or if Deepgram is not configured.
+        Raises TranscriptionError on any failure or if nothing is configured.
         """
+        if self._local_cmd:
+            # Без отката в облако: локальный режим нужен, чтобы голос не уходил наружу.
+            return await self._transcribe_local(audio_data)
         if not self._enabled or self._client is None:
             raise TranscriptionError("Deepgram API key not configured")
         try:
@@ -58,3 +71,62 @@ class Transcriber:
         transcript: str = channels[0].alternatives[0].transcript
         logger.info("Transcription done, length=%d chars", len(transcript))
         return transcript
+
+    async def _transcribe_local(self, audio_data: bytes) -> str:
+        """OGG → WAV 16 кГц моно через ffmpeg → локальная команда; её stdout и есть текст."""
+        with tempfile.TemporaryDirectory(prefix="voice-") as tmp:
+            ogg = str(Path(tmp, "voice.ogg"))
+            wav = str(Path(tmp, "voice.wav"))
+            Path(ogg).write_bytes(audio_data)
+            args = [arg.replace("{wav}", wav) for arg in self._local_cmd]
+            if not any("{wav}" in arg for arg in self._local_cmd):
+                args.append(wav)
+            ffmpeg = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", ogg]
+            ffmpeg += ["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav]
+            try:
+                async with asyncio.timeout(_LOCAL_TIMEOUT_SEC):
+                    await _run(ffmpeg)
+                    stdout = await _run(args)
+            except TimeoutError:
+                logger.warning("Local transcription timed out after %ds", _LOCAL_TIMEOUT_SEC)
+                raise TranscriptionError("Local transcription timed out") from None
+        transcript = _stdout_text(stdout.decode(errors="replace").strip())
+        logger.info("Local transcription done, length=%d chars", len(transcript))
+        return transcript
+
+
+def _stdout_text(out: str) -> str:
+    """Текст из вывода команды: поле text из JSON-объекта (handy --json), иначе весь вывод."""
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return out
+    if isinstance(data, dict) and isinstance(data.get("text"), str):
+        return str(data["text"]).strip()
+    return out
+
+
+async def _run(args: list[str]) -> bytes:
+    """Запускает процесс и возвращает stdout; при отмене (таймаут) убивает процесс."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError as exc:
+        logger.warning("Cannot start %s: %s", args[0], exc)
+        raise TranscriptionError(f"Cannot start {args[0]}: {exc}") from exc
+    try:
+        stdout, stderr = await proc.communicate()
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        await proc.wait()
+        raise
+    if proc.returncode != 0:
+        tail = stderr.decode(errors="replace").strip()[-300:]
+        logger.warning("%s exited with %s: %s", args[0], proc.returncode, tail)
+        raise TranscriptionError(f"{args[0]} exited with {proc.returncode}: {tail}")
+    return stdout

@@ -15,6 +15,7 @@ Common optional settings:
 - `TOPIC_CONFIG_PATH`: defaults to `./topic_config.json`.
 - `TMUX_SESSIONS_DIR`: defaults to `./tmux_sessions`.
 - `DEEPGRAM_API_KEY`: enables voice transcription.
+- `LOCAL_TRANSCRIBE_CMD`: local speech-to-text command used instead of Deepgram.
 
 `topic_config.example.json` is public-safe and can be copied to
 `topic_config.json`. The real `topic_config.json` is runtime config and must not
@@ -42,7 +43,9 @@ to a new provider silently. If neither CLI is installed, the bot still starts
 and tells the user to install Claude Code or Codex.
 
 Voice transcription requires a Deepgram API key in `DEEPGRAM_API_KEY`; leave it
-empty to disable voice messages.
+empty to disable voice messages. `LOCAL_TRANSCRIBE_CMD` replaces Deepgram with a
+local command: `{wav}` is a 16 kHz mono WAV made by `ffmpeg`, stdout (or its
+JSON `text` field) is the transcript, and there is no cloud fallback when it fails.
 
 Never commit `.env`, `.mcp*.json`, session JSON files, `tmux_sessions/`,
 `data/`, virtual environments, Python caches, or test/lint/typecheck caches.

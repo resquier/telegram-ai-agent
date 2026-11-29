@@ -63,7 +63,8 @@ You need a Linux machine or VPS where the bot and agent CLIs will run.
 - Claude Code CLI and/or Codex CLI installed for the same Linux user that runs
   the bot
 - `tmux` for persistent development sessions
-- Optional: Deepgram API key for voice transcription
+- Optional: Deepgram API key, or a local speech-to-text CLI plus `ffmpeg`, for
+  voice transcription
 
 The bot can run with only one agent CLI installed. It prefers Claude Code by
 default, but if Claude Code is missing and Codex is available, a topic can run
@@ -153,6 +154,8 @@ Notes:
 - `BOT_LANG`: `en` or `ru`. Restart the bot after changing it.
 - `DEFAULT_CWD`: default working directory for unconfigured topics.
 - `DEEPGRAM_API_KEY`: leave empty if you do not need voice messages.
+- `LOCAL_TRANSCRIBE_CMD`: optional local speech-to-text command (Handy,
+  whisper.cpp) used instead of Deepgram; needs `ffmpeg`. See `.env.example`.
 
 Run in the foreground:
 

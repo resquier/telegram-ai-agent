@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     session_cleanup_interval_sec: int = 300
     cc_query_timeout_sec: int = 21600
     deepgram_api_key: str = ""
+    # Локальная команда распознавания вместо Deepgram, например
+    # "handy --transcribe-file {wav} --json". {wav} — путь к WAV 16 кГц моно;
+    # текст — stdout команды или поле text, если stdout — JSON-объект.
+    local_transcribe_cmd: str = ""
     cc_wait_timeout_sec: int = 10
     cc_inactivity_kill_sec: float = 3600
     cc_agent_progress_throttle_sec: float = 10
