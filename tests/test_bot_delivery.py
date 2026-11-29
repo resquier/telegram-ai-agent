@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,12 +10,16 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from aiogram import Dispatcher
+from aiogram.exceptions import TelegramForbiddenError
 
 from telegram_bot import __main__ as bot_main
 from telegram_bot.core.config import Settings
 from telegram_bot.core.handlers import streaming
+from telegram_bot.core.services import tmux_manager as tmux_manager_module
+from telegram_bot.core.services import tmux_recovery
 from telegram_bot.core.services.claude import StreamEvent
 from telegram_bot.core.services.tmux_manager import TmuxManager
+from telegram_bot.core.services.tmux_state import TmuxSessionState
 from telegram_bot.core.services.topic_config import TopicConfig
 
 CHANNEL = (-100, 7)
@@ -143,3 +148,76 @@ async def test_recovery_live_mode_collects_statuses_in_one_message(tmp_path: Pat
     assert bot.send_message.await_count == 1  # одна заготовка, дальше она редактируется
     await buffers[CHANNEL].close()
     assert "Running: pwd" in str(bot.edit_message_text.await_args)
+
+
+def _state(name: str, session_id: str) -> TmuxSessionState:
+    return TmuxSessionState(
+        session_name=name,
+        session_dir="",
+        session_id=session_id,
+        mode="free",
+        cwd="/tmp",
+        mcp_config="",
+        chat_id=CHANNEL[0],
+    )
+
+
+async def test_recovery_keeps_delivering_after_forbidden(tmp_path: Path) -> None:
+    """Хвост живёт часами: после одной ошибки прав доставка должна продолжиться."""
+    on_event, bot, _, _ = _recovery(tmp_path, "minimal")
+    bot.send_message.side_effect = [
+        TelegramForbiddenError(method=MagicMock(), message="no rights"),
+        SimpleNamespace(message_id=6, text=""),
+    ]
+
+    await on_event(StreamEvent("text", "первый"))
+    await on_event(StreamEvent("text", "второй"))
+
+    assert bot.send_message.await_args.args == (-100, "второй")
+
+
+async def test_watchdog_alerts_once_per_dialog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Перерисовка открытого диалога не должна слать новый запрос каждые несколько секунд."""
+    manager = TmuxManager(sessions_dir=tmp_path)
+    manager._sessions[CHANNEL] = _state("cc-test", "sid")
+    panes = iter(["dialog 1s", "dialog 2s", "idle", "dialog again"])
+    alerts: list[str] = []
+
+    async def capture(_name: str) -> str:
+        return next(panes)
+
+    async def alert(channel_key, _state, pane: str, **_: object) -> None:
+        alerts.append(pane)
+        manager._last_modal_pane[channel_key] = pane
+
+    monkeypatch.setattr(tmux_manager_module, "capture_pane", capture)
+    monkeypatch.setattr(tmux_manager_module, "is_modal_present", lambda p: "dialog" in p)
+    monkeypatch.setattr(manager, "_send_modal_idle_alert", alert)
+
+    for _ in range(4):
+        await manager._check_channel_modal(CHANNEL)
+
+    assert alerts == ["dialog 1s", "dialog again"]
+
+
+async def test_resume_tails_skips_broken_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Кривая запись в state.json не должна ронять запуск бота по кругу."""
+    manager = TmuxManager(sessions_dir=tmp_path)
+    manager._sessions[CHANNEL] = _state("cc-bad", "not-a-uuid")
+    manager._sessions[(-100, 8)] = _state("cc-good", "ccabbeb3-dc4b-41a2-945c-96ef6da91345")
+    started: list[str] = []
+
+    async def tail(_manager, _key, state, *_: object) -> None:
+        started.append(state.session_name)
+
+    monkeypatch.setattr(manager, "_tmux_alive", lambda _: True)
+    monkeypatch.setattr(tmux_recovery, "run_recovery_tail", tail)
+
+    await manager.resume_tails(lambda _: AsyncMock())
+    await asyncio.sleep(0)
+
+    assert started == ["cc-good"]

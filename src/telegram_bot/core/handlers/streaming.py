@@ -615,8 +615,10 @@ def make_recovery_on_event(
             await buf.append(html.escape(content))
 
         async def on_event(event: StreamEvent) -> None:
-            if ctx.send_failed or not event.content.strip():
+            if not event.content.strip():
                 return
+            # Хвост живёт часами: отказ Telegram глушит только текущее событие.
+            ctx.send_failed = False
             if event.type == "text":
                 await _handle_text_event(ctx, event)
             elif event.type == "result_message":

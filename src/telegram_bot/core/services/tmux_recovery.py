@@ -268,7 +268,11 @@ async def resume_tails(
             continue
         if not state.session_id:
             continue
-        output_path = _state_transcript_path(state)
+        try:
+            output_path = _state_transcript_path(state)
+        except ValueError:
+            logger.warning("No recovery tail for %s: invalid session_id", channel_key)
+            continue
         if output_path is None:
             continue
 

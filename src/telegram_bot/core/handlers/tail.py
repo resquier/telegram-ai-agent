@@ -293,11 +293,10 @@ async def handle_tail_callback(callback: CallbackQuery, tmux_manager: TmuxManage
     # close: delete the whole /tui post (snapshot + keyboard), no send-keys.
     # The prior behaviour was to drop only the reply markup and leave the
     # <pre> pane snapshot in the chat — which piles up noise over a working
-    # day. The modal watchdog's dedup (`_last_modal_pane`) remembers the
-    # pane we already alerted on, so deleting the post does NOT un-silence
-    # the watchdog on a still-open modal: until the pane actually changes,
-    # no new alert fires. `edit_reply_markup(None)` could be used instead
-    # as a soft undo, but the user prefers a clean chat.
+    # day. Удаление поста не включает watchdog заново: пока диалог открыт,
+    # `_last_modal_pane` держит канал, нового запроса не будет.
+    # `edit_reply_markup(None)` could be used instead as a soft undo, but the
+    # user prefers a clean chat.
     if action == "close":
         with contextlib.suppress(Exception):
             await message.delete()

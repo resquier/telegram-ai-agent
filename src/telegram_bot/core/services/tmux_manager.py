@@ -2101,7 +2101,8 @@ class TmuxManager:
             else is_modal_present(pane)
         )
         if modal_present:
-            if self._last_modal_pane.get(channel_key) == pane:
+            # Один запрос на диалог, пока он открыт: перерисовка экрана не повод слать ещё.
+            if channel_key in self._last_modal_pane:
                 return
             await self._send_modal_idle_alert(channel_key, state, pane)
         else:
