@@ -23,7 +23,7 @@ def test_running_tail_follows_transcript_moved_to_worktree(tmp_path: Path) -> No
         tmux_alive=lambda s: True,
         existence_deadline=0.0,
     )
-    assert runner._read_new_lines() == ['{"a": 1}']
+    assert [line for line, _ in runner._read_new_lines()] == ['{"a": 1}']
 
     new = tmp_path / "-proj--claude-worktrees-task" / f"{SID}.jsonl"
     new.parent.mkdir()
@@ -31,4 +31,4 @@ def test_running_tail_follows_transcript_moved_to_worktree(tmp_path: Path) -> No
     old.unlink()
 
     assert runner._read_new_lines() == []  # vanished: re-point, read next poll
-    assert runner._read_new_lines() == ['{"b": 2}']
+    assert [line for line, _ in runner._read_new_lines()] == ['{"b": 2}']

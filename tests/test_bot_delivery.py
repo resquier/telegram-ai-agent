@@ -14,7 +14,7 @@ from aiogram.exceptions import TelegramForbiddenError
 
 from telegram_bot import __main__ as bot_main
 from telegram_bot.core.config import Settings
-from telegram_bot.core.handlers import streaming
+from telegram_bot.core.handlers import recovery
 from telegram_bot.core.services import tmux_manager as tmux_manager_module
 from telegram_bot.core.services import tmux_recovery
 from telegram_bot.core.services.claude import StreamEvent
@@ -90,6 +90,10 @@ async def test_startup_resumes_tails_and_starts_watchdogs(
     calls: list[str] = []
     monkeypatch.setattr(bot_main, "get_settings", lambda: settings)
     monkeypatch.setattr(bot_main, "setup_bot_commands", AsyncMock())
+    # Миграция tmux-сервера убивает настоящие сессии бота, в тесте ей не место.
+    monkeypatch.setattr(
+        bot_main, "_ensure_dedicated_tmux_tmpdir", lambda *_: calls.append("tmux-dir")
+    )
     # Роутеры уже прицеплены к Dispatcher другого теста, второй раз их не подключить.
     monkeypatch.setattr(bot_main, "register_routers", lambda dp: None)
     monkeypatch.setattr(
@@ -105,7 +109,7 @@ async def test_startup_resumes_tails_and_starts_watchdogs(
 
     await bot_main._start()
 
-    assert calls == ["resume", "modal", "transcript", "poll"]
+    assert calls == ["tmux-dir", "resume", "modal", "transcript", "poll"]
 
 
 def _recovery(tmp_path: Path, mode: str):
@@ -113,10 +117,13 @@ def _recovery(tmp_path: Path, mode: str):
     tmux = MagicMock()
     buffers: dict = {}
     tmux.get_buffer.side_effect = buffers.get
-    tmux.set_buffer = AsyncMock(side_effect=buffers.__setitem__)
+    tmux.set_buffer = AsyncMock(side_effect=lambda key, buf, **_: buffers.__setitem__(key, buf))
+    tmux.close_buffer = AsyncMock()
+    tmux.activate_next_buffer = AsyncMock()
+    tmux.discard_next_buffer = AsyncMock()
     tmux.get_session_snapshot.return_value = ("sid", "claude", None)
     sessions = MagicMock()
-    factory = streaming.make_recovery_on_event(bot, sessions, tmux, _topic_config(tmp_path, mode))
+    factory = recovery.make_recovery_on_event(bot, sessions, tmux, _topic_config(tmp_path, mode))
     return factory(CHANNEL), bot, buffers, sessions
 
 
@@ -190,7 +197,7 @@ async def test_watchdog_alerts_once_per_dialog(
 
     async def alert(channel_key, _state, pane: str, **_: object) -> None:
         alerts.append(pane)
-        manager._last_modal_pane[channel_key] = pane
+        manager._modal_alerted_channels.add(channel_key)
 
     monkeypatch.setattr(tmux_manager_module, "capture_pane", capture)
     monkeypatch.setattr(tmux_manager_module, "is_modal_present", lambda p: "dialog" in p)
