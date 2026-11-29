@@ -28,7 +28,7 @@ _PROMPTS_DIR = Path(__file__).resolve().parent.parent.parent / "prompts"
 #             noise. Useful in project topics where we care about outcomes.
 StreamMode = Literal["verbose", "live", "minimal"]
 _VALID_STREAM_MODES: set[str] = {"verbose", "live", "minimal"}
-_DEFAULT_STREAM_MODE: StreamMode = "live"
+_DEFAULT_STREAM_MODE: StreamMode = "minimal"
 
 # exec_mode selects the execution channel for Claude Code:
 #   subprocess — one-shot `claude -p` per message (default, zero warm-up cost).
