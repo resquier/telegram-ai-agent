@@ -14,9 +14,14 @@ def test_running_tail_follows_transcript_moved_to_worktree(tmp_path: Path) -> No
     old.write_text('{"a": 1}\n')
     state = SimpleNamespace(session_name="s", session_id=SID, offset=0, provider="claude")
     runner = TailRunner(
-        channel_key=None, state=state, output_path=old, on_event=lambda e: None,
-        cancel_event=asyncio.Event(), save_state=lambda: None,
-        tmux_alive=lambda s: True, existence_deadline=0.0,
+        channel_key=None,
+        state=state,
+        output_path=old,
+        on_event=lambda e: None,
+        cancel_event=asyncio.Event(),
+        save_state=lambda: None,
+        tmux_alive=lambda s: True,
+        existence_deadline=0.0,
     )
     assert runner._read_new_lines() == ['{"a": 1}']
 
