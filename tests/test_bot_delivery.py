@@ -14,7 +14,7 @@ from aiogram.exceptions import TelegramForbiddenError
 
 from telegram_bot import __main__ as bot_main
 from telegram_bot.core.config import Settings
-from telegram_bot.core.handlers import recovery
+from telegram_bot.core.handlers import recovery, streaming
 from telegram_bot.core.services import providers, tmux_recovery
 from telegram_bot.core.services import tmux_manager as tmux_manager_module
 from telegram_bot.core.services.claude import StreamEvent
@@ -250,3 +250,33 @@ def test_topic_without_stream_mode_is_minimal(tmp_path: Path) -> None:
     config = TopicConfig(str(path), str(tmp_path))
     assert config.get_topic(7).stream_mode == "minimal"
     assert config.get_topic(8).stream_mode == "minimal"
+
+
+@pytest.mark.parametrize(
+    ("blocks", "response", "expected"),
+    [
+        (["Готово"], "Готово", ["Готово"]),
+        (["Сейчас посмотрю", "Готово"], "Готово", ["Готово"]),
+        (["Сейчас посмотрю"], "", ["Сейчас посмотрю"]),  # оборвалось без итога
+    ],
+)
+async def test_reply_without_tmux_comes_once(
+    blocks: list[str], response: str, expected: list[str]
+) -> None:
+    """Без tmux в чат идёт только итог: последний текстовый блок не должен задваиваться."""
+
+    async def send_stream(_key, _prompt, on_event, **_: object) -> str:
+        for block in blocks:
+            await on_event(StreamEvent("text", block))
+            await on_event(StreamEvent("status", "Running: ls"))
+        return response
+
+    message = MagicMock()
+    message.answer = AsyncMock(return_value=SimpleNamespace(message_id=1, text=""))
+    sessions = MagicMock()
+    sessions.send_stream = send_stream
+
+    await streaming.send_streaming_response(message, sessions, CHANNEL, "hi")
+
+    sent = [c.args[0] for c in message.answer.await_args_list]
+    assert [text for text in sent if text in blocks] == expected

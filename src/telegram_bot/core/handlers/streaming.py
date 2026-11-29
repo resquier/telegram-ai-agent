@@ -775,7 +775,14 @@ async def send_streaming_response(
         elif ctx.live_buffer is not None:
             await ctx.live_buffer.close()
 
+    # Без tmux текстовые блоки копим, в чат идёт только итог: последний блок
+    # повторяет ответ, который вернёт send_stream, и иначе приходит дважды.
+    texts: list[str] = []
+
     async def on_event(event: StreamEvent) -> bool | None:
+        if not ctx.used_tmux and event.type == "text":
+            texts.append(event.content)
+            return None
         # send_failed latches across subsequent events: stop sending to
         # Telegram, but keep accumulating non-tmux text so the final
         # summary still assembles if the retry policy eventually recovers.
@@ -885,7 +892,8 @@ async def send_streaming_response(
     # In tmux mode, results are sent immediately via result_message events.
     # In tmux each result_message is recorded inside on_event (long-lived tail),
     # so no post-stream recording is needed here.
-    final_text = response
+    # Итога нет (оборвалось): отдаём накопленное, чтобы оно не пропало.
+    final_text = response or ("" if used_tmux else "\n\n".join(texts))
     if not final_text:
         return
 
