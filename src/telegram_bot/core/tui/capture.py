@@ -42,6 +42,8 @@ READINESS_MARKERS = (
 
 _C0_STRIP_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _PROMPT_LINE_RE = re.compile(r"(?m)^[❯>]\s")
+# Выбранная строка «No» в диалоге доверия: новый Claude Code открывает его так.
+_NO_SELECTED_RE = re.compile(r"(?m)^\s*❯\s*(?:\d+\.\s*)?No\b")
 
 _POLL_INTERVAL_SEC = 0.5
 _FALLBACK_POLL_BUDGET_SEC = 5.0
@@ -85,9 +87,9 @@ def _capture_pane(session_name: str) -> str:
     return result.stdout
 
 
-def _send_enter(session_name: str) -> None:
+def _send_key(session_name: str, key: str = "Enter") -> None:
     subprocess.run(
-        ["tmux", "send-keys", "-t", f"={session_name}:", "Enter"],
+        ["tmux", "send-keys", "-t", f"={session_name}:", key],
         check=True,
         timeout=_TMUX_CMD_TIMEOUT_SEC,
     )
@@ -109,8 +111,9 @@ async def await_prompt_ready(
     """Poll a tmux session until the Claude CLI prompt is ready.
 
     Polls `tmux capture-pane` every 500ms. Exit conditions:
-      (a) trust-dialog detected + not yet handled → send one Enter, flip
-          `trust_handled = True`, keep polling.
+      (a) trust-dialog detected + not yet handled → while "No" is selected
+          send Down; otherwise send one Enter, flip `trust_handled = True`,
+          keep polling.
       (b) prompt-ready detected → return True.
       (c) deadline reached → send one fallback Enter, poll for 5 more
           seconds; if still not ready → `tmux kill-session` + return False.
@@ -135,11 +138,13 @@ async def await_prompt_ready(
             return False
 
         if is_trust_dialog(pane) and not trust_handled:
+            # Enter на «No» закрывает Claude: сначала уходим со строки, потом подтверждаем.
+            on_no = _NO_SELECTED_RE.search(pane) is not None
             try:
-                await asyncio.to_thread(_send_enter, session_name)
+                await asyncio.to_thread(_send_key, session_name, "Down" if on_no else "Enter")
             except subprocess.SubprocessError:
                 return False
-            trust_handled = True
+            trust_handled = not on_no
             await asyncio.sleep(_POLL_INTERVAL_SEC)
             continue
 
@@ -150,7 +155,7 @@ async def await_prompt_ready(
 
     # Main loop exhausted — one fallback Enter, then 5s grace window.
     try:
-        await asyncio.to_thread(_send_enter, session_name)
+        await asyncio.to_thread(_send_key, session_name)
     except subprocess.SubprocessError:
         return False
 
