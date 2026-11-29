@@ -63,6 +63,7 @@ def test_public_prompt_modes_have_bot_mcp_tools() -> None:
         "mcp__bot__send_message",
         "mcp__bot__send_image",
         "mcp__bot__send_document",
+        "mcp__bot__create_forum_topic",
     }
 
     for mode in ("free", "task"):
@@ -166,4 +167,5 @@ def test_mcp_bot_server_imports() -> None:
     assert hasattr(module, "send_message")
     assert hasattr(module, "send_image")
     assert hasattr(module, "send_document")
+    assert hasattr(module, "create_forum_topic")
     assert not hasattr(module, "send_file")

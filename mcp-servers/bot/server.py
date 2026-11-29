@@ -172,6 +172,44 @@ def _send_photo(
     )
 
 
+def _create_forum_topic(
+    token: str,
+    chat_id: int,
+    name: str,
+    icon_color: int | None,
+    icon_custom_emoji_id: str | None,
+) -> str:
+    """Создаёт новый топик в форум-чате через Telegram Bot API."""
+    url = f"{_TELEGRAM_API}/bot{token}/createForumTopic"
+    data: dict[str, str] = {"chat_id": str(chat_id), "name": name}
+    if icon_color is not None:
+        data["icon_color"] = str(icon_color)
+    if icon_custom_emoji_id is not None:
+        data["icon_custom_emoji_id"] = icon_custom_emoji_id
+    try:
+        with httpx.Client(timeout=60) as client:
+            resp = client.post(url, data=data)
+    except httpx.TimeoutException:
+        return "Ошибка: timeout при создании топика"
+    except Exception as exc:
+        return f"Ошибка: {exc}"
+    if resp.status_code != 200:
+        try:
+            error = resp.json().get("description", resp.text[:200])
+        except Exception:
+            error = resp.text[:200]
+        return f"Ошибка {resp.status_code}: {error}"
+    try:
+        payload = resp.json().get("result", {})
+    except Exception:
+        return "Ошибка: невалидный ответ от Telegram API"
+    thread_id = payload.get("message_thread_id")
+    title = payload.get("name", name)
+    if thread_id is None:
+        return "Ошибка: Telegram не вернул message_thread_id"
+    return f"Создан топик «{title}»; message_thread_id={thread_id}"
+
+
 def _is_photo_fallback_error(result: str) -> bool:
     if not result.startswith("Ошибка 400"):
         return False
@@ -257,6 +295,33 @@ def send_image(
     if _is_photo_fallback_error(result):
         return _send_document(token, resolved_chat, resolved_path, caption, resolved_thread)
     return result
+
+
+@mcp.tool()
+def create_forum_topic(
+    name: str,
+    icon_color: int | None = None,
+    icon_custom_emoji_id: str | None = None,
+    chat_id: int | None = None,
+) -> str:
+    """Create a new forum topic in the current Telegram forum chat.
+
+    Requires the bot to be admin with the can_manage_topics permission,
+    and the chat must be a forum supergroup. Returns the new topic name
+    and its message_thread_id on success — pass that message_thread_id
+    back to other tools to route into the new topic.
+    """
+    token = os.environ.get("BOT_TOKEN", "")
+    if not token:
+        return "Ошибка: BOT_TOKEN не настроен"
+    if not name or len(name) > 128:
+        return "Ошибка: name должен быть длиной 1-128 символов"
+    # Топик создаётся на уровне чата, текущий thread_id игнорируем.
+    resolved_chat, _resolved_thread, error = _resolve_routing(chat_id, None)
+    if error:
+        return error
+    assert resolved_chat is not None
+    return _create_forum_topic(token, resolved_chat, name, icon_color, icon_custom_emoji_id)
 
 
 if __name__ == "__main__":

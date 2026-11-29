@@ -54,7 +54,10 @@ DEFAULT_MODE: Mode = "free"
 # Core keeps only generic tools. Assistant-specific MCP tools are attached
 # by the private entry point via SessionManager.extend_mode_tools.
 
-_BOT_MCP_TOOLS = "mcp__bot__send_message,mcp__bot__send_image,mcp__bot__send_document"
+_BOT_MCP_TOOLS = (
+    "mcp__bot__send_message,mcp__bot__send_image,"
+    "mcp__bot__send_document,mcp__bot__create_forum_topic"
+)
 
 TASK_MODE_TOOLS = f"Skill,{_BOT_MCP_TOOLS},Read,Grep,Glob,Bash,Agent"
 KNOWLEDGE_MODE_TOOLS = f"Skill,{_BOT_MCP_TOOLS},Read,Write,Edit,Grep,Glob,Bash,Agent"
