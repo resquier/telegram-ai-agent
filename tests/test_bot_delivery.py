@@ -15,8 +15,8 @@ from aiogram.exceptions import TelegramForbiddenError
 from telegram_bot import __main__ as bot_main
 from telegram_bot.core.config import Settings
 from telegram_bot.core.handlers import recovery
+from telegram_bot.core.services import providers, tmux_recovery
 from telegram_bot.core.services import tmux_manager as tmux_manager_module
-from telegram_bot.core.services import tmux_recovery
 from telegram_bot.core.services.claude import StreamEvent
 from telegram_bot.core.services.tmux_manager import TmuxManager
 from telegram_bot.core.services.tmux_state import TmuxSessionState
@@ -83,11 +83,15 @@ async def test_startup_resumes_tails_and_starts_watchdogs(
         topic_config_path=str(tmp_path / "topic_config.json"),
         session_mapping_path=str(tmp_path / "mapping.json"),
         file_cache_dir=str(tmp_path / "cache"),
-        telegram_proxy="",
+        telegram_proxy="http://127.0.0.1:1",
         local_transcribe_cmd="",
         deepgram_api_key="",
     )
     calls: list[str] = []
+    started: dict[str, object] = {}
+    # Список разрешённых переменных общий на процесс: правим копии.
+    monkeypatch.setattr(providers, "_AGENT_APP_ENV", set(providers._AGENT_APP_ENV))
+    monkeypatch.setattr(providers, "_CODEX_ENV_ALLOWLIST", set(providers._CODEX_ENV_ALLOWLIST))
     monkeypatch.setattr(bot_main, "get_settings", lambda: settings)
     monkeypatch.setattr(bot_main, "setup_bot_commands", AsyncMock())
     # Миграция tmux-сервера убивает настоящие сессии бота, в тесте ей не место.
@@ -103,13 +107,23 @@ async def test_startup_resumes_tails_and_starts_watchdogs(
     monkeypatch.setattr(
         TmuxManager, "start_transcript_watchdog", lambda _: calls.append("transcript")
     )
-    monkeypatch.setattr(
-        Dispatcher, "start_polling", AsyncMock(side_effect=lambda *_, **__: calls.append("poll"))
-    )
+
+    async def poll(dp: Dispatcher, bot, **_: object) -> None:
+        calls.append("poll")
+        started.update(dp=dp, bot=bot)
+
+    monkeypatch.setattr(Dispatcher, "start_polling", poll)
 
     await bot_main._start()
 
     assert calls == ["tmux-dir", "resume", "modal", "transcript", "poll"]
+    dp = started["dp"]
+    assert started["bot"].session.proxy == "http://127.0.0.1:1"
+    # Голосовые в пачках и пересылках идут через тот же распознаватель, что и одиночные.
+    assert dp["forward_batcher"]._transcriber is dp["transcriber"]
+    env = providers.agent_process_env(base_env={"SSH_AUTH_SOCK": "/s", "TELEGRAM_BOT_TOKEN": "x"})
+    assert env["SSH_AUTH_SOCK"] == "/s"  # без него ssh из топиков не работает
+    assert "TELEGRAM_BOT_TOKEN" not in env
 
 
 def _recovery(tmp_path: Path, mode: str):
@@ -228,3 +242,11 @@ async def test_resume_tails_skips_broken_session(
     await asyncio.sleep(0)
 
     assert started == ["cc-good"]
+
+
+def test_topic_without_stream_mode_is_minimal(tmp_path: Path) -> None:
+    path = tmp_path / "topic_config.json"
+    path.write_text(json.dumps({"topics": {"7": {"name": "t", "type": "project"}}}))
+    config = TopicConfig(str(path), str(tmp_path))
+    assert config.get_topic(7).stream_mode == "minimal"
+    assert config.get_topic(8).stream_mode == "minimal"

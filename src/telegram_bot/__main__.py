@@ -37,6 +37,7 @@ from telegram_bot.core.services.claude import SessionManager
 from telegram_bot.core.services.codex_update import CodexUpdateService
 from telegram_bot.core.services.message_queue import MessageQueue
 from telegram_bot.core.services.picker_store import PickerStore
+from telegram_bot.core.services.providers import extend_agent_env_allowlist
 from telegram_bot.core.services.tmux_manager import TmuxManager
 from telegram_bot.core.services.topic_config import TopicConfig
 from telegram_bot.core.services.topic_runtime import BotDefaults
@@ -198,6 +199,10 @@ async def _start() -> None:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         stream=sys.stdout,
     )
+
+    # Агенты запускаются с урезанным окружением; без сокета ssh-agent из топиков
+    # перестаёт работать ssh с ключом под паролем.
+    extend_agent_env_allowlist({"SSH_AUTH_SOCK"})
 
     settings = get_settings()
     if settings.telegram_proxy:
