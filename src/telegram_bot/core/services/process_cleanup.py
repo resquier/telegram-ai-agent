@@ -159,6 +159,9 @@ def _read_environ(pid: int) -> dict[str, str]:
 
 
 def _iter_pids() -> list[int]:
+    # Под macOS нет /proc: искать нечего, сессию всё равно гасит tmux kill-session.
+    if not _PROC.is_dir():
+        return []
     pids: list[int] = []
     for entry in _PROC.iterdir():
         if entry.name.isdigit():
