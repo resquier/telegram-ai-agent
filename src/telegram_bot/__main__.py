@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher, F
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import Message
@@ -91,7 +92,14 @@ async def _start() -> None:
     )
 
     settings = get_settings()
-    bot = Bot(token=settings.telegram_bot_token)
+    if settings.telegram_proxy:
+        bot = Bot(
+            token=settings.telegram_bot_token,
+            session=AiohttpSession(proxy=settings.telegram_proxy),
+        )
+        logger.info("Telegram session routed through proxy %s", settings.telegram_proxy)
+    else:
+        bot = Bot(token=settings.telegram_bot_token)
     try:
         await setup_bot_commands(bot)
     except Exception:
