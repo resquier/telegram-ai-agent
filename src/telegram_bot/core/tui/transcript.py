@@ -277,7 +277,8 @@ class ClaudeTranscriptParser:
 
         if event_type == "system":
             parsed = parse_jsonl_line(raw)
-            if parsed is not None and parsed.kind == "status":
+            # Строку про сжатие вне хода пропускаем: открытый ради неё ход закрыть нечем.
+            if parsed is not None and parsed.kind == "status" and self._turn_id is not None:
                 text = str(parsed.payload.get("text", ""))
                 return self._with_turn([StreamEvent("status", text)] if text else []), sid
             return [], sid
@@ -448,7 +449,10 @@ def _is_native_command_envelope(content: str) -> bool:
 
 
 def _is_top_level_user(data: dict[str, Any]) -> bool:
-    if data.get("type") != "user":
+    # Пересказ при сжатии и служебные записи (тело скилла, сведения про картинку) Claude Code
+    # пишет от имени пользователя. Это не новый вопрос: иначе ход рвётся посреди работы
+    # или висит до следующего сообщения и закрывается заглушкой.
+    if data.get("type") != "user" or data.get("isCompactSummary") or data.get("isMeta"):
         return False
     message = data.get("message")
     if not isinstance(message, dict):
