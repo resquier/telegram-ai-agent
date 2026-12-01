@@ -148,6 +148,7 @@ class TailRunner:
             return self._result_text, self._session_id
         await asyncio.to_thread(self._rehydrate_parser)
 
+        task_cancelled = False
         try:
             while True:
                 if self._cancel_event.is_set():
@@ -192,11 +193,20 @@ class TailRunner:
                     self._save_state()
 
                 await asyncio.sleep(POLL_INTERVAL)
+        except asyncio.CancelledError:
+            # Задачу отменили снаружи (выключение бота), но Claude работает дальше.
+            # Ход не закрываем и точку чтения не двигаем: ход дочитает следующий процесс.
+            task_cancelled = True
+            raise
         finally:
             # A confirmed transport stop is the only safe fallback boundary
             # for an ambiguous Claude completion. Explicit cancellation is a
             # user action, so it must not manufacture a diagnostic answer.
-            if not self._cancel_event.is_set() and isinstance(self._parser, ClaudeTranscriptParser):
+            if (
+                not task_cancelled
+                and not self._cancel_event.is_set()
+                and isinstance(self._parser, ClaudeTranscriptParser)
+            ):
                 for event in self._parser.finish():
                     self._enqueue(event)
                 self._enqueue_pending_claude_checkpoint()
